@@ -6,7 +6,7 @@ rust-version = "1.83.0"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 description = "Zero-copy parsing, serialization, and etherparse PacketBuilder support for RIP (RIPv1, RIPv2, and RIPng)"
-# repository = "https://github.com/<your-org>/rip-parse"
+repository = "https://github.com/jeff-moon/rip-parse"
 keywords = ["rip", "ripv2", "ripng", "etherparse", "networking"]
 categories = [
     "network-programming",
