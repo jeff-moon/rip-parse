@@ -1,4 +1,4 @@
-use crate::{get_unchecked_be_u16, get_unchecked_be_u32, RIPV2_AFI_AUTH};
+use crate::RIPV2_AFI_AUTH;
 use etherparse::{
     err::{Layer, LenError},
     LenSource,
@@ -160,28 +160,25 @@ impl RipV2Entry {
 /// Zero-copy slice of a 20-byte RIPv2 Route Entry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RipV2RouteEntrySlice<'a> {
-    slice: &'a [u8],
+    slice: &'a [u8; RipV2RouteEntry::LEN],
 }
 
 impl<'a> RipV2RouteEntrySlice<'a> {
     #[inline]
-    pub(crate) unsafe fn from_slice_unchecked(slice: &'a [u8]) -> RipV2RouteEntrySlice<'a> {
-        debug_assert_eq!(slice.len(), RipV2RouteEntry::LEN);
+    pub(crate) fn from_array(slice: &'a [u8; RipV2RouteEntry::LEN]) -> RipV2RouteEntrySlice<'a> {
         RipV2RouteEntrySlice { slice }
     }
 
     /// Address Family Identifier.
     #[inline]
     pub fn address_family_identifier(&self) -> u16 {
-        // SAFETY: slice is guaranteed to be 20 bytes.
-        unsafe { get_unchecked_be_u16(self.slice.as_ptr()) }
+        u16::from_be_bytes([self.slice[0], self.slice[1]])
     }
 
     /// Route Tag.
     #[inline]
     pub fn route_tag(&self) -> u16 {
-        // SAFETY: slice is guaranteed to be 20 bytes.
-        unsafe { get_unchecked_be_u16(self.slice.as_ptr().add(2)) }
+        u16::from_be_bytes([self.slice[2], self.slice[3]])
     }
 
     /// Destination IPv4 address.
@@ -210,8 +207,12 @@ impl<'a> RipV2RouteEntrySlice<'a> {
     /// Hop count metric.
     #[inline]
     pub fn metric(&self) -> u32 {
-        // SAFETY: slice is guaranteed to be 20 bytes.
-        unsafe { get_unchecked_be_u32(self.slice.as_ptr().add(16)) }
+        u32::from_be_bytes([
+            self.slice[16],
+            self.slice[17],
+            self.slice[18],
+            self.slice[19],
+        ])
     }
 
     /// Decodes into an owned [`RipV2RouteEntry`].
@@ -237,21 +238,19 @@ impl<'a> RipV2RouteEntrySlice<'a> {
 /// Zero-copy slice of a 20-byte RIPv2 Authentication Entry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RipV2AuthEntrySlice<'a> {
-    slice: &'a [u8],
+    slice: &'a [u8; RipV2AuthEntry::LEN],
 }
 
 impl<'a> RipV2AuthEntrySlice<'a> {
     #[inline]
-    pub(crate) unsafe fn from_slice_unchecked(slice: &'a [u8]) -> RipV2AuthEntrySlice<'a> {
-        debug_assert_eq!(slice.len(), RipV2AuthEntry::LEN);
+    pub(crate) fn from_array(slice: &'a [u8; RipV2AuthEntry::LEN]) -> RipV2AuthEntrySlice<'a> {
         RipV2AuthEntrySlice { slice }
     }
 
     /// Authentication Type (`2` = Simple Password, `3` = Keyed Message Digest).
     #[inline]
     pub fn authentication_type(&self) -> u16 {
-        // SAFETY: slice is guaranteed to be 20 bytes.
-        unsafe { get_unchecked_be_u16(self.slice.as_ptr().add(2)) }
+        u16::from_be_bytes([self.slice[2], self.slice[3]])
     }
 
     /// 16 bytes of authentication data.
@@ -286,26 +285,21 @@ pub enum RipV2EntrySlice<'a> {
 }
 
 impl<'a> RipV2EntrySlice<'a> {
-    /// Creates a slice from raw bytes without checking the length.
-    ///
-    /// # Safety
-    ///
-    /// `slice.len()` must be exactly [`RipV2Entry::LEN`] (20).
+    /// Creates a slice from a fixed-size 20-byte array reference.
     #[inline]
-    pub(crate) unsafe fn from_slice_unchecked(slice: &'a [u8]) -> RipV2EntrySlice<'a> {
-        debug_assert_eq!(slice.len(), RipV2Entry::LEN);
-        let afi = get_unchecked_be_u16(slice.as_ptr());
+    pub(crate) fn from_array(slice: &'a [u8; RipV2Entry::LEN]) -> RipV2EntrySlice<'a> {
+        let afi = u16::from_be_bytes([slice[0], slice[1]]);
         if afi == RIPV2_AFI_AUTH {
-            RipV2EntrySlice::Authentication(RipV2AuthEntrySlice::from_slice_unchecked(slice))
+            RipV2EntrySlice::Authentication(RipV2AuthEntrySlice::from_array(slice))
         } else {
-            RipV2EntrySlice::Route(RipV2RouteEntrySlice::from_slice_unchecked(slice))
+            RipV2EntrySlice::Route(RipV2RouteEntrySlice::from_array(slice))
         }
     }
 
     /// Parses a single 20-byte RIPv2 entry from the start of `slice`.
     #[inline]
     pub fn from_slice(slice: &'a [u8]) -> Result<(RipV2EntrySlice<'a>, &'a [u8]), LenError> {
-        if slice.len() < RipV2Entry::LEN {
+        let Some((head, rest)) = slice.split_at_checked(RipV2Entry::LEN) else {
             return Err(LenError {
                 required_len: RipV2Entry::LEN,
                 len: slice.len(),
@@ -313,10 +307,9 @@ impl<'a> RipV2EntrySlice<'a> {
                 layer: Layer::UdpPayload,
                 layer_start_offset: 0,
             });
-        }
-        // SAFETY: slice[..20] has exact length 20.
-        let entry = unsafe { Self::from_slice_unchecked(&slice[..RipV2Entry::LEN]) };
-        Ok((entry, &slice[RipV2Entry::LEN..]))
+        };
+        let array: &'a [u8; RipV2Entry::LEN] = head.try_into().unwrap();
+        Ok((Self::from_array(array), rest))
     }
 
     /// Decodes into an owned [`RipV2Entry`].

@@ -7,13 +7,9 @@ pub struct RipUnknownSlice<'a> {
 }
 
 impl<'a> RipUnknownSlice<'a> {
-    /// Creates a slice from raw bytes without checking the length.
-    ///
-    /// # Safety
-    ///
-    /// `slice.len()` must be at least [`RipHeader::LEN`] (4).
+    /// Creates a slice from raw bytes already validated to have length >= [`RipHeader::LEN`].
     #[inline]
-    pub(crate) unsafe fn from_slice_unchecked(slice: &'a [u8]) -> RipUnknownSlice<'a> {
+    pub(crate) fn from_validated_slice(slice: &'a [u8]) -> RipUnknownSlice<'a> {
         debug_assert!(slice.len() >= RipHeader::LEN);
         RipUnknownSlice { slice }
     }
@@ -21,22 +17,19 @@ impl<'a> RipUnknownSlice<'a> {
     /// Returns the RIP command byte.
     #[inline]
     pub fn command(&self) -> RipCommand {
-        // SAFETY: slice has at least 4 bytes.
-        RipCommand(unsafe { *self.slice.get_unchecked(0) })
+        RipCommand(self.slice[0])
     }
 
     /// Returns the unrecognized version byte.
     #[inline]
     pub fn version(&self) -> u8 {
-        // SAFETY: slice has at least 4 bytes.
-        unsafe { *self.slice.get_unchecked(1) }
+        self.slice[1]
     }
 
     /// Returns bytes 2..4 of the header.
     #[inline]
     pub fn reserved(&self) -> [u8; 2] {
-        // SAFETY: slice has at least 4 bytes.
-        unsafe { [*self.slice.get_unchecked(2), *self.slice.get_unchecked(3)] }
+        [self.slice[2], self.slice[3]]
     }
 
     /// Decodes the 4-byte header into an owned [`RipHeader`].

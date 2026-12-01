@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 #[cfg(feature = "alloc")]
@@ -85,23 +86,3 @@ pub const RIPV2_MULTICAST_ADDR: [u8; 4] = [224, 0, 0, 9];
 pub const RIPNG_MULTICAST_ADDR: [u8; 16] = [
     0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x09,
 ];
-
-/// Helper function for reading a big-endian `u16` from a raw pointer.
-///
-/// # Safety
-///
-/// Caller must ensure `ptr` is valid for reads of 2 bytes.
-#[inline]
-pub(crate) unsafe fn get_unchecked_be_u16(ptr: *const u8) -> u16 {
-    u16::from_be_bytes([*ptr, *ptr.add(1)])
-}
-
-/// Helper function for reading a big-endian `u32` from a raw pointer.
-///
-/// # Safety
-///
-/// Caller must ensure `ptr` is valid for reads of 4 bytes.
-#[inline]
-pub(crate) unsafe fn get_unchecked_be_u32(ptr: *const u8) -> u32 {
-    u32::from_be_bytes([*ptr, *ptr.add(1), *ptr.add(2), *ptr.add(3)])
-}

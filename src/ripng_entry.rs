@@ -1,4 +1,4 @@
-use crate::{get_unchecked_be_u16, RIPNG_METRIC_NEXT_HOP};
+use crate::RIPNG_METRIC_NEXT_HOP;
 use etherparse::{
     err::{Layer, LenError},
     LenSource,
@@ -68,25 +68,20 @@ impl RipngEntry {
 /// Zero-copy slice of a single 20-byte RIPng Route Table Entry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RipngEntrySlice<'a> {
-    slice: &'a [u8],
+    slice: &'a [u8; RipngEntry::LEN],
 }
 
 impl<'a> RipngEntrySlice<'a> {
-    /// Creates a slice from raw bytes without checking the length.
-    ///
-    /// # Safety
-    ///
-    /// `slice.len()` must be exactly [`RipngEntry::LEN`] (20).
+    /// Creates a slice from a fixed-size 20-byte array reference.
     #[inline]
-    pub(crate) unsafe fn from_slice_unchecked(slice: &'a [u8]) -> RipngEntrySlice<'a> {
-        debug_assert_eq!(slice.len(), RipngEntry::LEN);
+    pub(crate) fn from_array(slice: &'a [u8; RipngEntry::LEN]) -> RipngEntrySlice<'a> {
         RipngEntrySlice { slice }
     }
 
     /// Parses a single 20-byte RIPng entry from the start of `slice`.
     #[inline]
     pub fn from_slice(slice: &'a [u8]) -> Result<(RipngEntrySlice<'a>, &'a [u8]), LenError> {
-        if slice.len() < RipngEntry::LEN {
+        let Some((head, rest)) = slice.split_at_checked(RipngEntry::LEN) else {
             return Err(LenError {
                 required_len: RipngEntry::LEN,
                 len: slice.len(),
@@ -94,28 +89,21 @@ impl<'a> RipngEntrySlice<'a> {
                 layer: Layer::UdpPayload,
                 layer_start_offset: 0,
             });
-        }
-        Ok((
-            RipngEntrySlice {
-                slice: &slice[..RipngEntry::LEN],
-            },
-            &slice[RipngEntry::LEN..],
-        ))
+        };
+        let array: &'a [u8; RipngEntry::LEN] = head.try_into().unwrap();
+        Ok((RipngEntrySlice { slice: array }, rest))
     }
 
     /// 128-bit IPv6 destination prefix (or Next Hop address when `is_next_hop()`).
     #[inline]
     pub fn prefix(&self) -> [u8; 16] {
-        let mut p = [0u8; 16];
-        p.copy_from_slice(&self.slice[0..16]);
-        p
+        self.slice[0..16].try_into().unwrap()
     }
 
     /// Route Tag.
     #[inline]
     pub fn route_tag(&self) -> u16 {
-        // SAFETY: slice is guaranteed to be 20 bytes.
-        unsafe { get_unchecked_be_u16(self.slice.as_ptr().add(16)) }
+        u16::from_be_bytes([self.slice[16], self.slice[17]])
     }
 
     /// Significant prefix length in bits (0..=128).

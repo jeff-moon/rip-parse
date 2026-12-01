@@ -1,4 +1,3 @@
-use crate::{get_unchecked_be_u16, get_unchecked_be_u32};
 use etherparse::{
     err::{Layer, LenError},
     LenSource,
@@ -103,25 +102,20 @@ impl RipV1Entry {
 /// Zero-copy slice of a single 20-byte RIPv1 Route Table Entry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RipV1EntrySlice<'a> {
-    slice: &'a [u8],
+    slice: &'a [u8; RipV1Entry::LEN],
 }
 
 impl<'a> RipV1EntrySlice<'a> {
-    /// Creates a slice from raw bytes without checking the length.
-    ///
-    /// # Safety
-    ///
-    /// `slice.len()` must be exactly [`RipV1Entry::LEN`] (20).
+    /// Creates a slice from a fixed-size 20-byte array reference.
     #[inline]
-    pub(crate) unsafe fn from_slice_unchecked(slice: &'a [u8]) -> RipV1EntrySlice<'a> {
-        debug_assert_eq!(slice.len(), RipV1Entry::LEN);
+    pub(crate) fn from_array(slice: &'a [u8; RipV1Entry::LEN]) -> RipV1EntrySlice<'a> {
         RipV1EntrySlice { slice }
     }
 
     /// Parses a single 20-byte RIPv1 entry from the start of `slice`.
     #[inline]
     pub fn from_slice(slice: &'a [u8]) -> Result<(RipV1EntrySlice<'a>, &'a [u8]), LenError> {
-        if slice.len() < RipV1Entry::LEN {
+        let Some((head, rest)) = slice.split_at_checked(RipV1Entry::LEN) else {
             return Err(LenError {
                 required_len: RipV1Entry::LEN,
                 len: slice.len(),
@@ -129,20 +123,15 @@ impl<'a> RipV1EntrySlice<'a> {
                 layer: Layer::UdpPayload,
                 layer_start_offset: 0,
             });
-        }
-        Ok((
-            RipV1EntrySlice {
-                slice: &slice[..RipV1Entry::LEN],
-            },
-            &slice[RipV1Entry::LEN..],
-        ))
+        };
+        let array: &'a [u8; RipV1Entry::LEN] = head.try_into().unwrap();
+        Ok((RipV1EntrySlice { slice: array }, rest))
     }
 
     /// Address Family Identifier.
     #[inline]
     pub fn address_family_identifier(&self) -> u16 {
-        // SAFETY: slice is guaranteed to be 20 bytes.
-        unsafe { get_unchecked_be_u16(self.slice.as_ptr()) }
+        u16::from_be_bytes([self.slice[0], self.slice[1]])
     }
 
     /// Reserved bytes 2..4.
@@ -177,8 +166,12 @@ impl<'a> RipV1EntrySlice<'a> {
     /// Hop count metric.
     #[inline]
     pub fn metric(&self) -> u32 {
-        // SAFETY: slice is guaranteed to be 20 bytes.
-        unsafe { get_unchecked_be_u32(self.slice.as_ptr().add(16)) }
+        u32::from_be_bytes([
+            self.slice[16],
+            self.slice[17],
+            self.slice[18],
+            self.slice[19],
+        ])
     }
 
     /// Decodes into an owned [`RipV1Entry`].

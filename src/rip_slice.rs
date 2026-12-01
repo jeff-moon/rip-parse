@@ -51,8 +51,7 @@ impl<'a> RipSlice<'a> {
             });
         }
 
-        // SAFETY: length >= 4.
-        let version = unsafe { *slice.get_unchecked(1) };
+        let version = slice[1];
         match version {
             RIP_VERSION_1 => {
                 let rem = (slice.len() - RipHeader::LEN) % RipV1Entry::LEN;
@@ -65,10 +64,7 @@ impl<'a> RipSlice<'a> {
                         layer_start_offset: 0,
                     });
                 }
-                // SAFETY: length >= 4 and (len - 4) % 20 == 0.
-                Ok(RipSlice::V1(unsafe {
-                    RipV1Slice::from_slice_unchecked(slice)
-                }))
+                Ok(RipSlice::V1(RipV1Slice::from_validated_slice(slice)))
             }
             RIP_VERSION_2 => {
                 let rem = (slice.len() - RipHeader::LEN) % RipV2Entry::LEN;
@@ -81,15 +77,11 @@ impl<'a> RipSlice<'a> {
                         layer_start_offset: 0,
                     });
                 }
-                // SAFETY: length >= 4 and (len - 4) % 20 == 0.
-                Ok(RipSlice::V2(unsafe {
-                    RipV2Slice::from_slice_unchecked(slice)
-                }))
+                Ok(RipSlice::V2(RipV2Slice::from_validated_slice(slice)))
             }
-            // SAFETY: length >= 4.
-            _ => Ok(RipSlice::Unknown(unsafe {
-                RipUnknownSlice::from_slice_unchecked(slice)
-            })),
+            _ => Ok(RipSlice::Unknown(RipUnknownSlice::from_validated_slice(
+                slice,
+            ))),
         }
     }
 
@@ -106,23 +98,20 @@ impl<'a> RipSlice<'a> {
     /// Returns the RIP command byte.
     #[inline]
     pub fn command(&self) -> RipCommand {
-        // SAFETY: from_slice guarantees at least 4 bytes.
-        RipCommand(unsafe { *self.slice().get_unchecked(0) })
+        RipCommand(self.slice()[0])
     }
 
     /// Returns the RIP version byte.
     #[inline]
     pub fn version(&self) -> u8 {
-        // SAFETY: from_slice guarantees at least 4 bytes.
-        unsafe { *self.slice().get_unchecked(1) }
+        self.slice()[1]
     }
 
     /// Returns bytes 2..4 of the RIP header.
     #[inline]
     pub fn reserved(&self) -> [u8; 2] {
         let s = self.slice();
-        // SAFETY: from_slice guarantees at least 4 bytes.
-        unsafe { [*s.get_unchecked(2), *s.get_unchecked(3)] }
+        [s[2], s[3]]
     }
 
     /// Returns the payload bytes after the 4-byte RIP header.

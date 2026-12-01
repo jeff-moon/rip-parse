@@ -65,22 +65,19 @@ impl<'a> RipngSlice<'a> {
     /// Returns the RIPng command byte.
     #[inline]
     pub fn command(&self) -> RipCommand {
-        // SAFETY: from_slice guarantees at least 4 bytes.
-        RipCommand(unsafe { *self.slice.get_unchecked(0) })
+        RipCommand(self.slice[0])
     }
 
     /// Returns the RIPng version byte.
     #[inline]
     pub fn version(&self) -> u8 {
-        // SAFETY: from_slice guarantees at least 4 bytes.
-        unsafe { *self.slice.get_unchecked(1) }
+        self.slice[1]
     }
 
     /// Returns bytes 2..4 of the RIPng header.
     #[inline]
     pub fn reserved(&self) -> [u8; 2] {
-        // SAFETY: from_slice guarantees at least 4 bytes.
-        unsafe { [*self.slice.get_unchecked(2), *self.slice.get_unchecked(3)] }
+        [self.slice[2], self.slice[3]]
     }
 
     /// Returns the number of 20-byte Route Table Entries in this packet.
@@ -94,8 +91,7 @@ impl<'a> RipngSlice<'a> {
     pub fn entries(&self) -> impl ExactSizeIterator<Item = RipngEntrySlice<'a>> + 'a {
         self.payload()
             .chunks_exact(RipngEntry::LEN)
-            // SAFETY: chunks_exact(20) guarantees each chunk has length 20.
-            .map(|chunk| unsafe { RipngEntrySlice::from_slice_unchecked(chunk) })
+            .map(|chunk| RipngEntrySlice::from_array(chunk.try_into().unwrap()))
     }
 
     /// Returns the payload bytes after the 4-byte RIPng header.

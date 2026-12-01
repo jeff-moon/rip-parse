@@ -7,13 +7,10 @@ pub struct RipV1Slice<'a> {
 }
 
 impl<'a> RipV1Slice<'a> {
-    /// Creates a RIPv1 slice without checking the length or version.
-    ///
-    /// # Safety
-    ///
-    /// `slice.len()` must be `>= RipHeader::LEN` (4) and `(slice.len() - 4) % 20 == 0`.
+    /// Creates a RIPv1 slice from bytes already validated to have length `>= 4`
+    /// and `(len - 4) % 20 == 0`.
     #[inline]
-    pub(crate) unsafe fn from_slice_unchecked(slice: &'a [u8]) -> RipV1Slice<'a> {
+    pub(crate) fn from_validated_slice(slice: &'a [u8]) -> RipV1Slice<'a> {
         debug_assert!(slice.len() >= RipHeader::LEN);
         debug_assert!((slice.len() - RipHeader::LEN) % RipV1Entry::LEN == 0);
         RipV1Slice { slice }
@@ -22,15 +19,13 @@ impl<'a> RipV1Slice<'a> {
     /// Returns the RIP command (e.g. [`RipCommand::REQUEST`] or [`RipCommand::RESPONSE`]).
     #[inline]
     pub fn command(&self) -> RipCommand {
-        // SAFETY: slice has at least 4 bytes.
-        RipCommand(unsafe { *self.slice.get_unchecked(0) })
+        RipCommand(self.slice[0])
     }
 
     /// Returns the reserved bytes (bytes 2..4 of the header).
     #[inline]
     pub fn reserved(&self) -> [u8; 2] {
-        // SAFETY: slice has at least 4 bytes.
-        unsafe { [*self.slice.get_unchecked(2), *self.slice.get_unchecked(3)] }
+        [self.slice[2], self.slice[3]]
     }
 
     /// Decodes the 4-byte header into an owned [`RipHeader`].
@@ -54,8 +49,7 @@ impl<'a> RipV1Slice<'a> {
     pub fn entries(&self) -> impl ExactSizeIterator<Item = RipV1EntrySlice<'a>> + 'a {
         self.payload()
             .chunks_exact(RipV1Entry::LEN)
-            // SAFETY: chunks_exact(20) guarantees each chunk has length 20.
-            .map(|chunk| unsafe { RipV1EntrySlice::from_slice_unchecked(chunk) })
+            .map(|chunk| RipV1EntrySlice::from_array(chunk.try_into().unwrap()))
     }
 
     /// Returns the payload bytes after the 4-byte RIP header.
