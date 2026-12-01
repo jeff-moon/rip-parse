@@ -106,6 +106,50 @@ fn packet_builder_ripng_roundtrip() {
     assert_eq!(udp.destination_port(), RIPNG_UDP_PORT);
 
     let ripng_slice = RipngSlice::from_udp_slice(&udp).unwrap();
-    let parsed: Vec<_> = ripng_slice.entries().map(|e| e.to_header()).collect();
-    assert_eq!(parsed, entries);
+    match ripng_slice {
+        RipngSlice::V1(v1) => {
+            let parsed: Vec<_> = v1.entries().map(|e| e.to_header()).collect();
+            assert_eq!(parsed, entries);
+        }
+        other => panic!("expected RipngSlice::V1, got {:?}", other),
+    }
+}
+
+#[test]
+fn packet_builder_ripng_jumbo_with_scratch() {
+    // 100 RIPng entries = 2004-byte RIPng payload (> 1500-byte default no_alloc stack buffer)
+    let entries: Vec<RipngEntry> = (0..100u16)
+        .map(|i| RipngEntry {
+            prefix: Ipv6Addr::new(0x2001, 0xdb8, i, 0, 0, 0, 0, 0).octets(),
+            route_tag: i,
+            prefix_len: 48,
+            metric: 1,
+        })
+        .collect();
+
+    let builder = PacketBuilder::ipv6(SRC_IPV6, DST_IPV6, 255)
+        .ripng(RipngHeader::new(RipCommand::RESPONSE));
+
+    let expected_size = builder.size_for_entries(entries.len());
+    let mut packet = vec![0u8; expected_size];
+    let mut scratch = vec![0u8; RipngHeader::LEN + entries.len() * RipngEntry::LEN];
+
+    let written = builder
+        .write_entries_to_slice_with_scratch(&mut packet, &mut scratch, &entries)
+        .unwrap();
+    assert_eq!(written, expected_size);
+
+    let sliced = SlicedPacket::from_ip(&packet[..written]).unwrap();
+    let udp = match sliced.transport.unwrap() {
+        TransportSlice::Udp(u) => u,
+        other => panic!("expected Udp, got {:?}", other),
+    };
+    match RipngSlice::from_udp_slice(&udp).unwrap() {
+        RipngSlice::V1(v1) => {
+            assert_eq!(v1.num_entries(), 100);
+            let parsed: Vec<_> = v1.entries().map(|e| e.to_header()).collect();
+            assert_eq!(parsed, entries);
+        }
+        other => panic!("expected RipngSlice::V1, got {:?}", other),
+    }
 }

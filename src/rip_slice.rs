@@ -5,7 +5,7 @@ use etherparse::{
 
 use crate::{
     RipCommand, RipHeader, RipUnknownSlice, RipV1Entry, RipV1Slice, RipV2Entry, RipV2Slice,
-    RIP_VERSION_1, RIP_VERSION_2,
+    RIPV2_AFI_AUTH, RIPV2_AUTH_TYPE_KEYED_DIGEST, RIP_VERSION_1, RIP_VERSION_2,
 };
 
 /// A zero-copy slice of an IPv4 RIP packet (RIPv1 RFC 1058 or RIPv2 RFC 2453),
@@ -67,6 +67,40 @@ impl<'a> RipSlice<'a> {
                 Ok(RipSlice::V1(RipV1Slice::from_validated_slice(slice)))
             }
             RIP_VERSION_2 => {
+                // RFC 4822 §2.1: If the first entry is a Cryptographic Authentication
+                // header (AFI == 0xFFFF, Auth Type == 3), the packet ends with a
+                // variable-length Authentication Data Trailer whose offset and length
+                // are specified in entry 0 (`RIP-2 Packet Length` and `Auth Data Len`).
+                if slice.len() >= RipHeader::LEN + RipV2Entry::LEN {
+                    let afi = u16::from_be_bytes([slice[4], slice[5]]);
+                    let auth_type = u16::from_be_bytes([slice[6], slice[7]]);
+                    if afi == RIPV2_AFI_AUTH && auth_type == RIPV2_AUTH_TYPE_KEYED_DIGEST {
+                        let rip2_packet_len =
+                            usize::from(u16::from_be_bytes([slice[8], slice[9]]));
+                        let auth_data_len = usize::from(slice[11]);
+                        if rip2_packet_len >= RipHeader::LEN + RipV2Entry::LEN
+                            && (rip2_packet_len - RipHeader::LEN) % RipV2Entry::LEN == 0
+                            && auth_data_len >= 4
+                        {
+                            let total_len = rip2_packet_len + auth_data_len;
+                            if slice.len() < total_len {
+                                return Err(LenError {
+                                    required_len: total_len,
+                                    len: slice.len(),
+                                    len_source: LenSource::Slice,
+                                    layer: Layer::UdpPayload,
+                                    layer_start_offset: 0,
+                                });
+                            }
+                            return Ok(RipSlice::V2(RipV2Slice::from_validated_parts(
+                                slice,
+                                rip2_packet_len,
+                                total_len,
+                            )));
+                        }
+                    }
+                }
+
                 let rem = (slice.len() - RipHeader::LEN) % RipV2Entry::LEN;
                 if rem != 0 {
                     return Err(LenError {

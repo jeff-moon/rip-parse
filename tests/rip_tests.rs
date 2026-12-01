@@ -114,17 +114,23 @@ fn ripng_routes_and_next_hop_via_udp_slice() {
     let udp_slice = UdpSlice::from_slice(&udp_packet).unwrap();
     let ripng_slice = RipngSlice::from_udp_slice(&udp_slice).unwrap();
     assert_eq!(ripng_slice.header(), hdr);
-    assert_eq!(ripng_slice.num_entries(), 2);
 
-    let mut iter = ripng_slice.entries();
-    let first = iter.next().unwrap();
-    assert!(first.is_next_hop());
-    assert_eq!(first.to_header(), next_hop_rte);
+    match ripng_slice {
+        RipngSlice::V1(v1) => {
+            assert_eq!(v1.num_entries(), 2);
 
-    let second = iter.next().unwrap();
-    assert!(!second.is_next_hop());
-    assert_eq!(second.to_header(), route_rte);
-    assert!(iter.next().is_none());
+            let mut iter = v1.entries();
+            let first = iter.next().unwrap();
+            assert!(first.is_next_hop());
+            assert_eq!(first.to_header(), next_hop_rte);
+
+            let second = iter.next().unwrap();
+            assert!(!second.is_next_hop());
+            assert_eq!(second.to_header(), route_rte);
+            assert!(iter.next().is_none());
+        }
+        other => panic!("expected RipngSlice::V1, got {:?}", other),
+    }
 }
 
 #[test]
@@ -158,7 +164,20 @@ fn rip_error_cases_and_unknown_version() {
             layer_start_offset: 0,
         }
     );
-    assert!(RipngSlice::from_slice(&truncated_v2).is_err());
+
+    let mut truncated_ripng = vec![0u8; 14];
+    truncated_ripng[0] = RipCommand::RESPONSE.0;
+    truncated_ripng[1] = RIPNG_VERSION_1;
+    assert_eq!(
+        RipngSlice::from_slice(&truncated_ripng).unwrap_err(),
+        LenError {
+            required_len: 24,
+            len: 14,
+            len_source: LenSource::Slice,
+            layer: Layer::UdpPayload,
+            layer_start_offset: 0,
+        }
+    );
 
     // Unknown RIP version
     let unknown = [RipCommand::REQUEST.0, 99, 0, 0, 1, 2, 3];
@@ -170,5 +189,89 @@ fn rip_error_cases_and_unknown_version() {
             assert_eq!(u.payload(), &[1, 2, 3]);
         }
         other => panic!("expected RipSlice::Unknown, got {:?}", other),
+    }
+
+    // Unknown RIPng version (including version 0 and non-20-byte-multiple payload)
+    for bad_version in [0u8, 2u8, 99u8] {
+        let unknown_ng = [RipCommand::REQUEST.0, bad_version, 0, 0, 0xaa, 0xbb, 0xcc];
+        let ng_slice = RipngSlice::from_slice(&unknown_ng).unwrap();
+        match ng_slice {
+            RipngSlice::Unknown(u) => {
+                assert_eq!(u.command(), RipCommand::REQUEST);
+                assert_eq!(u.version(), bad_version);
+                assert_eq!(u.payload(), &[0xaa, 0xbb, 0xcc]);
+            }
+            other => panic!("expected RipngSlice::Unknown, got {:?}", other),
+        }
+    }
+}
+
+#[test]
+fn ripv2_rfc4822_cryptographic_auth_trailers() {
+    // Test MD5 (16B), SHA-1 (20B), SHA-256 (32B), SHA-384 (48B), SHA-512 (64B) digests.
+    for digest_len in [16usize, 20, 32, 48, 64] {
+        let hdr = RipHeader::new(RipCommand::RESPONSE, RIP_VERSION_2);
+        let rip2_packet_len: u16 = (RipHeader::LEN + 2 * RipV2Entry::LEN) as u16; // 44 bytes
+        let auth_data_len: u8 = (4 + digest_len) as u8;
+        let key_id: u8 = 7;
+        let seq_num: u32 = 0x1122_3344;
+
+        let mut auth_hdr_data = [0u8; 16];
+        auth_hdr_data[0..2].copy_from_slice(&rip2_packet_len.to_be_bytes());
+        auth_hdr_data[2] = key_id;
+        auth_hdr_data[3] = auth_data_len;
+        auth_hdr_data[4..8].copy_from_slice(&seq_num.to_be_bytes());
+
+        let auth_hdr = RipV2Entry::Authentication(RipV2AuthEntry {
+            authentication_type: RIPV2_AUTH_TYPE_KEYED_DIGEST,
+            authentication_data: auth_hdr_data,
+        });
+        let route = RipV2Entry::Route(RipV2RouteEntry {
+            address_family_identifier: RIP_AFI_INET,
+            route_tag: 0,
+            ip_address: [10, 20, 30, 0],
+            subnet_mask: [255, 255, 255, 0],
+            next_hop: [0, 0, 0, 0],
+            metric: 1,
+        });
+
+        let digest: Vec<u8> = (0..digest_len).map(|i| (i as u8).wrapping_mul(3)).collect();
+
+        let mut wire = Vec::new();
+        hdr.write(&mut wire).unwrap();
+        auth_hdr.write(&mut wire).unwrap();
+        route.write(&mut wire).unwrap();
+        // RFC 4822 Authentication Data Trailer: 0xFFFF, 0x0001, digest
+        wire.extend_from_slice(&RIPV2_AFI_AUTH.to_be_bytes());
+        wire.extend_from_slice(&RIPV2_AUTH_TYPE_DATA_TRAILER.to_be_bytes());
+        wire.extend_from_slice(&digest);
+
+        let slice = RipSlice::from_slice(&wire).unwrap();
+        match slice {
+            RipSlice::V2(v2) => {
+                assert_eq!(v2.num_entries(), 2);
+                let entries: Vec<RipV2Entry> = v2.entries().map(|e| e.to_header()).collect();
+                assert_eq!(entries, vec![auth_hdr, route]);
+
+                let trailer = v2.auth_trailer().expect("expected RFC 4822 trailer");
+                assert_eq!(trailer.address_family_identifier(), RIPV2_AFI_AUTH);
+                assert_eq!(trailer.authentication_type(), RIPV2_AUTH_TYPE_DATA_TRAILER);
+                assert_eq!(trailer.auth_data(), digest.as_slice());
+            }
+            other => panic!("expected RipSlice::V2, got {:?}", other),
+        }
+
+        // Truncated trailer must return LenError with the exact expected total length.
+        let truncated = &wire[..wire.len() - 1];
+        assert_eq!(
+            RipSlice::from_slice(truncated).unwrap_err(),
+            LenError {
+                required_len: wire.len(),
+                len: truncated.len(),
+                len_source: LenSource::Slice,
+                layer: Layer::UdpPayload,
+                layer_start_offset: 0,
+            }
+        );
     }
 }

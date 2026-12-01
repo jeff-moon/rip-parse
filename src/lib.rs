@@ -73,10 +73,13 @@ pub const RIP_AFI_INET: u16 = 2;
 /// Address Family Identifier (`0xFFFF`) marking a RIPv2 Authentication Entry (RFC 2453 §4.1).
 pub const RIPV2_AFI_AUTH: u16 = 0xFFFF;
 
+/// RIPv2 Authentication Type for Authentication Data Trailer (RFC 4822 §2.1).
+pub const RIPV2_AUTH_TYPE_DATA_TRAILER: u16 = 1;
+
 /// RIPv2 Authentication Type for Simple Password (RFC 2453 §4.1).
 pub const RIPV2_AUTH_TYPE_SIMPLE_PASSWORD: u16 = 2;
 
-/// RIPv2 Authentication Type for Keyed Message Digest (RFC 4822).
+/// RIPv2 Authentication Type for Keyed Message Digest (RFC 4822 §2.1).
 pub const RIPV2_AUTH_TYPE_KEYED_DIGEST: u16 = 3;
 
 /// Well-known IPv4 multicast address for RIPv2 routers (`224.0.0.9`, RFC 2453 §4).

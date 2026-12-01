@@ -184,6 +184,11 @@ impl RipPacketBuilder {
 
     /// Writes all headers and raw `entries_payload` into `buffer`, returning
     /// the number of bytes written.
+    ///
+    /// Note: When compiled without the `alloc` feature, the combined RIP
+    /// header + `entries_payload` length is limited to 1500 bytes (using a
+    /// stack buffer). For larger payloads without `alloc`, use
+    /// [`Self::write_to_slice_with_scratch`].
     pub fn write_to_slice(
         self,
         buffer: &mut [u8],
@@ -198,21 +203,36 @@ impl RipPacketBuilder {
         }
         #[cfg(not(feature = "alloc"))]
         {
-            let total = RipHeader::LEN + entries_payload.len();
-            if total > NO_STD_STACK_BUF_LEN {
-                return Err(BuildSliceWriteError::PayloadLen(
-                    etherparse::err::ValueTooBigError {
-                        actual: total,
-                        max_allowed: NO_STD_STACK_BUF_LEN,
-                        value_type: etherparse::err::ValueType::UdpPayloadLengthIpv4,
-                    },
-                ));
-            }
-            let mut combined = [0u8; NO_STD_STACK_BUF_LEN];
-            combined[..RipHeader::LEN].copy_from_slice(&self.rip_header.to_bytes());
-            combined[RipHeader::LEN..total].copy_from_slice(entries_payload);
-            self.inner.write_to_slice(buffer, &combined[..total])
+            let mut scratch = [0u8; NO_STD_STACK_BUF_LEN];
+            self.write_to_slice_with_scratch(buffer, &mut scratch, entries_payload)
         }
+    }
+
+    /// Writes all headers and raw `entries_payload` into `buffer` using a
+    /// caller-supplied `scratch` buffer for the combined RIP header + payload,
+    /// returning the number of bytes written.
+    ///
+    /// `scratch` must be at least `RipHeader::LEN + entries_payload.len()` bytes.
+    /// This avoids both heap allocation and the 1500-byte `no_alloc` stack limit.
+    pub fn write_to_slice_with_scratch(
+        self,
+        buffer: &mut [u8],
+        scratch: &mut [u8],
+        entries_payload: &[u8],
+    ) -> Result<usize, BuildSliceWriteError> {
+        let total = RipHeader::LEN + entries_payload.len();
+        if total > scratch.len() {
+            return Err(BuildSliceWriteError::PayloadLen(
+                etherparse::err::ValueTooBigError {
+                    actual: total,
+                    max_allowed: scratch.len(),
+                    value_type: etherparse::err::ValueType::UdpPayloadLengthIpv4,
+                },
+            ));
+        }
+        scratch[..RipHeader::LEN].copy_from_slice(&self.rip_header.to_bytes());
+        scratch[RipHeader::LEN..total].copy_from_slice(entries_payload);
+        self.inner.write_to_slice(buffer, &scratch[..total])
     }
 
     /// Serializes typed RIPv1 entries and writes the full packet to `writer`.
@@ -248,6 +268,10 @@ impl RipPacketBuilder {
     }
 
     /// Serializes typed RIPv1 entries and writes the full packet into `buffer`.
+    ///
+    /// Note: Without the `alloc` feature, the RIP payload is limited to 1500
+    /// bytes. For larger payloads without `alloc`, use
+    /// [`Self::write_v1_entries_to_slice_with_scratch`].
     pub fn write_v1_entries_to_slice(
         self,
         buffer: &mut [u8],
@@ -264,25 +288,37 @@ impl RipPacketBuilder {
         }
         #[cfg(not(feature = "alloc"))]
         {
-            let total = RipHeader::LEN + entries.len() * RipV1Entry::LEN;
-            if total > NO_STD_STACK_BUF_LEN {
-                return Err(BuildSliceWriteError::PayloadLen(
-                    etherparse::err::ValueTooBigError {
-                        actual: total,
-                        max_allowed: NO_STD_STACK_BUF_LEN,
-                        value_type: etherparse::err::ValueType::UdpPayloadLengthIpv4,
-                    },
-                ));
-            }
-            let mut combined = [0u8; NO_STD_STACK_BUF_LEN];
-            combined[..RipHeader::LEN].copy_from_slice(&self.rip_header.to_bytes());
-            let mut offset = RipHeader::LEN;
-            for entry in entries {
-                combined[offset..offset + RipV1Entry::LEN].copy_from_slice(&entry.to_bytes());
-                offset += RipV1Entry::LEN;
-            }
-            self.inner.write_to_slice(buffer, &combined[..total])
+            let mut scratch = [0u8; NO_STD_STACK_BUF_LEN];
+            self.write_v1_entries_to_slice_with_scratch(buffer, &mut scratch, entries)
         }
+    }
+
+    /// Serializes typed RIPv1 entries and writes the full packet into `buffer`
+    /// using a caller-supplied `scratch` buffer of at least
+    /// `RipHeader::LEN + entries.len() * RipV1Entry::LEN` bytes.
+    pub fn write_v1_entries_to_slice_with_scratch(
+        self,
+        buffer: &mut [u8],
+        scratch: &mut [u8],
+        entries: &[RipV1Entry],
+    ) -> Result<usize, BuildSliceWriteError> {
+        let total = RipHeader::LEN + entries.len() * RipV1Entry::LEN;
+        if total > scratch.len() {
+            return Err(BuildSliceWriteError::PayloadLen(
+                etherparse::err::ValueTooBigError {
+                    actual: total,
+                    max_allowed: scratch.len(),
+                    value_type: etherparse::err::ValueType::UdpPayloadLengthIpv4,
+                },
+            ));
+        }
+        scratch[..RipHeader::LEN].copy_from_slice(&self.rip_header.to_bytes());
+        let mut offset = RipHeader::LEN;
+        for entry in entries {
+            scratch[offset..offset + RipV1Entry::LEN].copy_from_slice(&entry.to_bytes());
+            offset += RipV1Entry::LEN;
+        }
+        self.inner.write_to_slice(buffer, &scratch[..total])
     }
 
     /// Serializes typed RIPv2 entries (routes and/or auth) and writes the full packet to `writer`.
@@ -318,6 +354,10 @@ impl RipPacketBuilder {
     }
 
     /// Serializes typed RIPv2 entries (routes and/or auth) and writes the full packet into `buffer`.
+    ///
+    /// Note: Without the `alloc` feature, the RIP payload is limited to 1500
+    /// bytes. For larger payloads without `alloc`, use
+    /// [`Self::write_v2_entries_to_slice_with_scratch`].
     pub fn write_v2_entries_to_slice(
         self,
         buffer: &mut [u8],
@@ -334,25 +374,37 @@ impl RipPacketBuilder {
         }
         #[cfg(not(feature = "alloc"))]
         {
-            let total = RipHeader::LEN + entries.len() * RipV2Entry::LEN;
-            if total > NO_STD_STACK_BUF_LEN {
-                return Err(BuildSliceWriteError::PayloadLen(
-                    etherparse::err::ValueTooBigError {
-                        actual: total,
-                        max_allowed: NO_STD_STACK_BUF_LEN,
-                        value_type: etherparse::err::ValueType::UdpPayloadLengthIpv4,
-                    },
-                ));
-            }
-            let mut combined = [0u8; NO_STD_STACK_BUF_LEN];
-            combined[..RipHeader::LEN].copy_from_slice(&self.rip_header.to_bytes());
-            let mut offset = RipHeader::LEN;
-            for entry in entries {
-                combined[offset..offset + RipV2Entry::LEN].copy_from_slice(&entry.to_bytes());
-                offset += RipV2Entry::LEN;
-            }
-            self.inner.write_to_slice(buffer, &combined[..total])
+            let mut scratch = [0u8; NO_STD_STACK_BUF_LEN];
+            self.write_v2_entries_to_slice_with_scratch(buffer, &mut scratch, entries)
         }
+    }
+
+    /// Serializes typed RIPv2 entries (routes and/or auth) and writes the full
+    /// packet into `buffer` using a caller-supplied `scratch` buffer of at least
+    /// `RipHeader::LEN + entries.len() * RipV2Entry::LEN` bytes.
+    pub fn write_v2_entries_to_slice_with_scratch(
+        self,
+        buffer: &mut [u8],
+        scratch: &mut [u8],
+        entries: &[RipV2Entry],
+    ) -> Result<usize, BuildSliceWriteError> {
+        let total = RipHeader::LEN + entries.len() * RipV2Entry::LEN;
+        if total > scratch.len() {
+            return Err(BuildSliceWriteError::PayloadLen(
+                etherparse::err::ValueTooBigError {
+                    actual: total,
+                    max_allowed: scratch.len(),
+                    value_type: etherparse::err::ValueType::UdpPayloadLengthIpv4,
+                },
+            ));
+        }
+        scratch[..RipHeader::LEN].copy_from_slice(&self.rip_header.to_bytes());
+        let mut offset = RipHeader::LEN;
+        for entry in entries {
+            scratch[offset..offset + RipV2Entry::LEN].copy_from_slice(&entry.to_bytes());
+            offset += RipV2Entry::LEN;
+        }
+        self.inner.write_to_slice(buffer, &scratch[..total])
     }
 }
 
@@ -408,6 +460,11 @@ impl RipngPacketBuilder {
 
     /// Writes all headers and raw `entries_payload` into `buffer`, returning
     /// the number of bytes written.
+    ///
+    /// Note: When compiled without the `alloc` feature, the combined RIPng
+    /// header + `entries_payload` length is limited to 1500 bytes (using a
+    /// stack buffer). For larger MTU / jumbo-frame RIPng packets without
+    /// `alloc`, use [`Self::write_to_slice_with_scratch`].
     pub fn write_to_slice(
         self,
         buffer: &mut [u8],
@@ -422,21 +479,37 @@ impl RipngPacketBuilder {
         }
         #[cfg(not(feature = "alloc"))]
         {
-            let total = RipngHeader::LEN + entries_payload.len();
-            if total > NO_STD_STACK_BUF_LEN {
-                return Err(BuildSliceWriteError::PayloadLen(
-                    etherparse::err::ValueTooBigError {
-                        actual: total,
-                        max_allowed: NO_STD_STACK_BUF_LEN,
-                        value_type: etherparse::err::ValueType::UdpPayloadLengthIpv6,
-                    },
-                ));
-            }
-            let mut combined = [0u8; NO_STD_STACK_BUF_LEN];
-            combined[..RipngHeader::LEN].copy_from_slice(&self.ripng_header.to_bytes());
-            combined[RipngHeader::LEN..total].copy_from_slice(entries_payload);
-            self.inner.write_to_slice(buffer, &combined[..total])
+            let mut scratch = [0u8; NO_STD_STACK_BUF_LEN];
+            self.write_to_slice_with_scratch(buffer, &mut scratch, entries_payload)
         }
+    }
+
+    /// Writes all headers and raw `entries_payload` into `buffer` using a
+    /// caller-supplied `scratch` buffer for the combined RIPng header + payload,
+    /// returning the number of bytes written.
+    ///
+    /// `scratch` must be at least `RipngHeader::LEN + entries_payload.len()` bytes.
+    /// This supports arbitrary MTU / jumbo-frame RIPng packets without heap
+    /// allocation or the 1500-byte `no_alloc` stack limit.
+    pub fn write_to_slice_with_scratch(
+        self,
+        buffer: &mut [u8],
+        scratch: &mut [u8],
+        entries_payload: &[u8],
+    ) -> Result<usize, BuildSliceWriteError> {
+        let total = RipngHeader::LEN + entries_payload.len();
+        if total > scratch.len() {
+            return Err(BuildSliceWriteError::PayloadLen(
+                etherparse::err::ValueTooBigError {
+                    actual: total,
+                    max_allowed: scratch.len(),
+                    value_type: etherparse::err::ValueType::UdpPayloadLengthIpv6,
+                },
+            ));
+        }
+        scratch[..RipngHeader::LEN].copy_from_slice(&self.ripng_header.to_bytes());
+        scratch[RipngHeader::LEN..total].copy_from_slice(entries_payload);
+        self.inner.write_to_slice(buffer, &scratch[..total])
     }
 
     /// Serializes typed RIPng entries and writes the full packet to `writer`.
@@ -472,6 +545,10 @@ impl RipngPacketBuilder {
     }
 
     /// Serializes typed RIPng entries and writes the full packet into `buffer`.
+    ///
+    /// Note: Without the `alloc` feature, the RIPng payload is limited to 1500
+    /// bytes. For larger MTU / jumbo-frame RIPng packets without `alloc`, use
+    /// [`Self::write_entries_to_slice_with_scratch`].
     pub fn write_entries_to_slice(
         self,
         buffer: &mut [u8],
@@ -488,24 +565,36 @@ impl RipngPacketBuilder {
         }
         #[cfg(not(feature = "alloc"))]
         {
-            let total = RipngHeader::LEN + entries.len() * RipngEntry::LEN;
-            if total > NO_STD_STACK_BUF_LEN {
-                return Err(BuildSliceWriteError::PayloadLen(
-                    etherparse::err::ValueTooBigError {
-                        actual: total,
-                        max_allowed: NO_STD_STACK_BUF_LEN,
-                        value_type: etherparse::err::ValueType::UdpPayloadLengthIpv6,
-                    },
-                ));
-            }
-            let mut combined = [0u8; NO_STD_STACK_BUF_LEN];
-            combined[..RipngHeader::LEN].copy_from_slice(&self.ripng_header.to_bytes());
-            let mut offset = RipngHeader::LEN;
-            for entry in entries {
-                combined[offset..offset + RipngEntry::LEN].copy_from_slice(&entry.to_bytes());
-                offset += RipngEntry::LEN;
-            }
-            self.inner.write_to_slice(buffer, &combined[..total])
+            let mut scratch = [0u8; NO_STD_STACK_BUF_LEN];
+            self.write_entries_to_slice_with_scratch(buffer, &mut scratch, entries)
         }
+    }
+
+    /// Serializes typed RIPng entries and writes the full packet into `buffer`
+    /// using a caller-supplied `scratch` buffer of at least
+    /// `RipngHeader::LEN + entries.len() * RipngEntry::LEN` bytes.
+    pub fn write_entries_to_slice_with_scratch(
+        self,
+        buffer: &mut [u8],
+        scratch: &mut [u8],
+        entries: &[RipngEntry],
+    ) -> Result<usize, BuildSliceWriteError> {
+        let total = RipngHeader::LEN + entries.len() * RipngEntry::LEN;
+        if total > scratch.len() {
+            return Err(BuildSliceWriteError::PayloadLen(
+                etherparse::err::ValueTooBigError {
+                    actual: total,
+                    max_allowed: scratch.len(),
+                    value_type: etherparse::err::ValueType::UdpPayloadLengthIpv6,
+                },
+            ));
+        }
+        scratch[..RipngHeader::LEN].copy_from_slice(&self.ripng_header.to_bytes());
+        let mut offset = RipngHeader::LEN;
+        for entry in entries {
+            scratch[offset..offset + RipngEntry::LEN].copy_from_slice(&entry.to_bytes());
+            offset += RipngEntry::LEN;
+        }
+        self.inner.write_to_slice(buffer, &scratch[..total])
     }
 }
